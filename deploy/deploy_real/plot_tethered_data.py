@@ -41,6 +41,7 @@ REQUIRED_COLUMNS = (
     "torque_command_issued_nm",
     "torque_actual_nm",
 )
+BODY_VELOCITY_X_COLUMN = "body_linear_velocity_0"
 
 
 def _read_csv(csv_path: Path) -> dict[str, np.ndarray]:
@@ -66,7 +67,10 @@ def _read_csv(csv_path: Path) -> dict[str, np.ndarray]:
         raise ValueError(f"CSV contains a header but no data rows: {csv_path}")
 
     columns: dict[str, np.ndarray] = {}
-    for name in REQUIRED_COLUMNS:
+    plot_columns = REQUIRED_COLUMNS
+    if BODY_VELOCITY_X_COLUMN in fieldnames:
+        plot_columns += (BODY_VELOCITY_X_COLUMN,)
+    for name in plot_columns:
         values = []
         for row_number, row in enumerate(rows, start=2):
             try:
@@ -139,7 +143,16 @@ def create_plot(csv_path: Path) -> Path:
         color="tab:green",
         linewidth=1.4,
     )
-    axes[1].set_ylabel("Command x (m/s)")
+    if BODY_VELOCITY_X_COLUMN in data:
+        axes[1].plot(
+            time_s,
+            data[BODY_VELOCITY_X_COLUMN],
+            label="Estimated x velocity",
+            color="tab:brown",
+            linewidth=1.4,
+            linestyle="--",
+        )
+    axes[1].set_ylabel("X velocity (m/s)")
     axes[1].legend(loc="best")
 
     axes[2].plot(
