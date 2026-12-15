@@ -570,8 +570,8 @@ class Controller:
         imu_data = self.imu.get_imu_data()
         grav = self.imu.get_gravity_acceleration()
 
-        # tension_value = self.tension_sensor.get_cable_tension()
-        tension_value = self.tension_sensor.get_calibrated_tension()
+        tension_value = self.tension_sensor.get_cable_tension()
+        #tension_value = self.tension_sensor.get_calibrated_tension()
         tension_sensor_valid = tension_value is not None and np.isfinite(tension_value)
         if not tension_sensor_valid:
             tension_value = 0.0
@@ -590,13 +590,16 @@ class Controller:
         )
         if tether_yaw is None or not np.isfinite(tether_yaw):
             tether_yaw = 0.0
-        # tether_direction_body = tether_direction_from_yaw_pitch(
-        #     float(tether_yaw), float(pitch_value)
-        # )
 
+        tether_yaw = 0.0
+        
         tether_direction_body = tether_direction_from_yaw_pitch(
-            float(0.0), float(0.0)
+            float(tether_yaw), float(pitch_value)
         )
+
+        # tether_direction_body = tether_direction_from_yaw_pitch(
+        #     float(0.0), float(0.0)
+        # )
         # Integrated linear velocity is retained only for CSV logging. A
         # missing/invalid estimate must not suppress the GRU's gyro or gravity
         # inputs, because replacing that velocity is the estimator's purpose.
@@ -658,8 +661,8 @@ class Controller:
             dqj_obs * self.dof_vel_scale,
             self.action,
             self.cmd * self.config.command_scale,
-            max(float(tension_value), 0.0),
-            #self.target_tension, # 不对0.0
+            #max(float(tension_value), 0.0),
+            self.target_tension, # 不对0.0
             tether_direction_body,
         )
         self.action = self.policy.predict(self.obs)
@@ -730,9 +733,9 @@ class Controller:
             tension_meas=float(tension_value),
         )
 
-        self.robot.spool_command_buffer.target_torque_nm[0] = float(0.0)    
+        #self.robot.spool_command_buffer.target_torque_nm[0] = float(0.0)    
 
-        #self.robot.spool_command_buffer.target_torque_nm[0] = float(spool_torque_cmd)
+        self.robot.spool_command_buffer.target_torque_nm[0] = float(spool_torque_cmd)
         self.robot.spool_state_buffer.torque[0] = float(self.robot.spool_state_buffer.torque[0])  # Ensure torque is updated for next control step
         spool_torque = self.robot.spool_state_buffer.torque[0]
 
