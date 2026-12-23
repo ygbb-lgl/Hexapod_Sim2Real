@@ -233,7 +233,7 @@ class CableTensionSensor:
         # time.sleep(10.0)  # 等待清零完成
         # print("传感器清零完成")
         # 设置采样率
-        self._send_command("SMPF", "100")
+        self._send_command("SMPF", "200")
         # 设置数据校验模式
         self._send_command("DCKMD", "SUM")
         # 开始持续上传数据
@@ -251,7 +251,7 @@ class CableTensionSensor:
                 print(f"读取串口时发生错误: {e}")
                 self.is_running = False
                 break
-            time.sleep(0.01) 
+            time.sleep(0.005) 
 
     def get_cable_tension(self) -> Optional[float]:
         return self.parser.get_cable_tension()

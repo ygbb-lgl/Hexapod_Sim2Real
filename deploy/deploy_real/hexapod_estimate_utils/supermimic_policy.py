@@ -7,25 +7,23 @@ from torch import nn
 from .observation import (
   ACTION_DIM,
   ESTIMATOR_INPUT_DIM,
-  ESTIMATOR_OUTPUT_DIM,
   OBSERVATION_DIM,
 )
 from .policy import _copy_prefixed_state
 
-# Mjlab-SuperMimic-Velocity-Flat-Hexapod v4. The HardContact task has its own hash.
-_SPEC_HASH = "c13a47d16cbc92e795aa7c6d9348b2b3acd15696318c938d10cb1d1dcb7246f2"
+# Differentiable-contact Hexapod with [vx, vy, vz, base_height].
+_MODEL_ID = "supermimic_stateful_gru_velocity_base_height_v4"
+_SPEC_HASH = "ad49652050e00542688380da2916d3b8331856f0148e6392820806374910d176"
+_ESTIMATOR_DIM = 4
 
 
 class HexapodSuperMimicPolicy:
   def __init__(self, checkpoint):
     data = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    if (
-      data.get("format") != "supermimic_stateful_gru_velocity_height_v3"
-      or data.get("spec_hash") != _SPEC_HASH
-    ):
+    if data.get("format") != _MODEL_ID or data.get("spec_hash") != _SPEC_HASH:
       raise ValueError(
-        "Expected Mjlab-SuperMimic-Velocity-Flat-Hexapod model_*.pt "
-        "(check task and version, HardContact is incompatible)"
+        "Expected a 4-output base_height checkpoint from "
+        "Mjlab-SuperMimic-Velocity-Flat-Hexapod"
       )
 
     state = data["actor"]
@@ -42,10 +40,10 @@ class HexapodSuperMimicPolicy:
       raise ValueError("Invalid SuperMimic observation statistics")
     self.std = var.sqrt() + 1e-6
 
-    self.gru = nn.GRU(ESTIMATOR_INPUT_DIM, 128, batch_first=True)
-    self.estimator_head = nn.Linear(128, ESTIMATOR_OUTPUT_DIM)
+    self.gru = nn.GRUCell(ESTIMATOR_INPUT_DIM, 128)
+    self.estimator_head = nn.Linear(128, _ESTIMATOR_DIM)
     self.actor = nn.Sequential(
-      nn.Linear(OBSERVATION_DIM + ESTIMATOR_OUTPUT_DIM, 512),
+      nn.Linear(OBSERVATION_DIM + _ESTIMATOR_DIM, 512),
       nn.ELU(),
       nn.Linear(512, 256),
       nn.ELU(),
@@ -53,7 +51,14 @@ class HexapodSuperMimicPolicy:
       nn.ELU(),
       nn.Linear(128, ACTION_DIM),
     )
-    _copy_prefixed_state(self.gru, state, "gru.")
+    # A single control tick uses the one layer of the training GRU.
+    self.gru.load_state_dict(
+      {
+        key[4:].removesuffix("_l0"): value
+        for key, value in state.items()
+        if key.startswith("gru.")
+      }
+    )
     _copy_prefixed_state(self.estimator_head, state, "estimator_head.")
     _copy_prefixed_state(self.actor, state, "actor.network.")
     self.gru.eval()
@@ -62,7 +67,7 @@ class HexapodSuperMimicPolicy:
     self.reset()
 
   def reset(self):
-    self.hidden = torch.zeros(1, 1, self.gru.hidden_size)
+    self.hidden = torch.zeros(1, self.gru.hidden_size)
     self.last_estimate = None
 
   @torch.inference_mode()
@@ -70,16 +75,22 @@ class HexapodSuperMimicPolicy:
     obs = np.asarray(observation, dtype=np.float32)
     if obs.shape != (OBSERVATION_DIM,) or not np.isfinite(obs).all():
       raise ValueError("Expected 63 finite observation values")
-    frame = ((torch.from_numpy(obs) - self.mean) / self.std).clamp(-10.0, 10.0)
+    frame = (torch.from_numpy(obs) - self.mean).div_(self.std).clamp_(-10.0, 10.0)
     frame = frame.unsqueeze(0)
-    _, hidden = self.gru(frame[:, None, :ESTIMATOR_INPUT_DIM], self.hidden)
-    estimate = self.estimator_head(hidden[-1])
+    hidden = self.gru(frame[:, :ESTIMATOR_INPUT_DIM], self.hidden)
+    estimate = self.estimator_head(hidden)
     action = self.actor(torch.cat((frame, estimate), dim=-1))
-    if not all(torch.isfinite(x).all() for x in (hidden, estimate, action)):
+    action = action[0].numpy()
+    estimate = estimate[0].numpy()
+    if not (
+      np.isfinite(hidden.numpy()).all()
+      and np.isfinite(estimate).all()
+      and np.isfinite(action).all()
+    ):
       raise RuntimeError("SuperMimic inference produced NaN or infinity")
     self.hidden = hidden
-    self.last_estimate = estimate[0].numpy()
-    return action[0].numpy()
+    self.last_estimate = estimate
+    return action
 
   def warm_up(self, steps=10):
     try:

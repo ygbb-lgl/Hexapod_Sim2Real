@@ -61,6 +61,7 @@ class Controller:
         self.action = np.zeros(config.num_actions,dtype=np.float32)
         # Latest estimator output [vx, vy, vz] in the body frame, in m/s.
         self.estimated_lin_vel_body = np.zeros(3, dtype=np.float32)
+        self.estimated_base_height = None
         self.target_dof_pos = config.default_angles.copy()
         self.obs = np.zeros(config.num_obs,dtype=np.float32)
         self.cmd = np.array([0, 0, 0],dtype=np.float32)
@@ -86,7 +87,7 @@ class Controller:
             self.log_writers.append(writer)
             print(f'[Logging] Created {filepath}')
 
-        self.robot = RL_Real_PySOEM('enp109s0')
+        self.robot = RL_Real_PySOEM('enp86s0')
         self.robot_start = self.robot.start()
         if not self.robot_start:
             print("[WARNING] Robot start failed. Will use zero data.")
@@ -154,6 +155,7 @@ class Controller:
         self.policy.reset()
         self.action.fill(0.0)
         self.estimated_lin_vel_body.fill(0.0)
+        self.estimated_base_height = None
 
 
     # 零力矩模式
@@ -275,17 +277,14 @@ class Controller:
         self.cmd[1] = np.float32(cmd[1])
         self.cmd[2] = np.float32(cmd[2])
 
-        qj_obs = self.qj.copy()
-        qj_obs = qj_obs - self.config.default_angles
-        dqj_obs = self.dqj.copy()
-        dqj_obs = dqj_obs 
+        qj_obs = self.qj - self.config.default_angles
 
         # 63 values in training order; the GRU consumes the first 60.
         self.obs[:] = build_observation(
             ang_vel * self.ang_vel_scale,
             gravity_orientation,
             qj_obs * self.dof_pos_scale,
-            dqj_obs * self.dof_vel_scale,
+            self.dqj * self.dof_vel_scale,
             self.action,
             self.cmd * self.config.command_scale,
         )
@@ -294,12 +293,7 @@ class Controller:
         if estimated_state is None:
             raise RuntimeError("Policy did not provide a state estimate")
         self.estimated_lin_vel_body[:] = estimated_state[:3]
-        vx, vy, vz = self.estimated_lin_vel_body
-        # print(
-        #     f"[Estimated velocity | body | m/s] "
-        #     f"vx={vx:+.4f}, vy={vy:+.4f}, vz={vz:+.4f}",
-        #     flush=True,
-        # )
+        self.estimated_base_height = float(estimated_state[3])
 
         # 保留原始动作作为下一帧观测，只对下发的关节指令限幅
         action = np.clip(self.action, -10.0, 10.0)
